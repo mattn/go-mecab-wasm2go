@@ -1,0 +1,91 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # The dictionary all systems test with.
+  dictionary:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y mecab-ipadic-utf8
+          cp -rL /var/lib/mecab/dic/ipadic-utf8 ipadic
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ipadic
+          path: ipadic
+          if-no-files-found: error
+          retention-days: 1
+
+  test:
+    needs: dictionary
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        go: ['1.24', stable]
+    runs-on: ${{ matrix.os }}
+    env:
+      MECAB_DICDIR: ${{ github.workspace }}/ipadic
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ipadic
+          path: ipadic
+      # TestCommand compares with the mecab command.
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mecab
+      - run: go vet . ./_example/mecab
+      - run: go test -v .
+        env:
+          CGO_ENABLED: 0
+      - if: runner.os == 'Linux'
+        run: go test -race .
+      - if: runner.os == 'Linux'
+        run: go test .
+        env:
+          CGO_ENABLED: 0
+          GOARCH: 386
+
+  build:
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: 0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - name: Cross-compile
+        run: |
+          for t in linux/arm linux/arm64 linux/riscv64 linux/s390x windows/386 windows/arm64 darwin/amd64 freebsd/amd64; do
+            echo "$t"
+            GOOS=${t%/*} GOARCH=${t#*/} go build . ./_example/mecab
+          done
+
+  # internal/engine must be what wasm/build.sh and wasm2go make.
+  engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - run: make engine
+      - run: git diff --exit-code --stat

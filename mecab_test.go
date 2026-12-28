@@ -23,13 +23,18 @@ const (
 // ipadic returns the directory of an IPA dictionary in UTF-8.
 func ipadic(t testing.TB) string {
 	t.Helper()
+	if dir := os.Getenv("MECAB_DICDIR"); dir != "" {
+		if !isFile(filepath.Join(dir, "sys.dic")) {
+			t.Fatalf("no dictionary in MECAB_DICDIR: %s", dir)
+		}
+		return dir
+	}
 	for _, dir := range []string{
-		os.Getenv("MECAB_DICDIR"),
 		"/var/lib/mecab/dic/ipadic-utf8",
 		"/usr/local/lib/mecab/dic/ipadic",
 		"/opt/homebrew/lib/mecab/dic/ipadic",
 	} {
-		if dir != "" && isFile(filepath.Join(dir, "sys.dic")) {
+		if isFile(filepath.Join(dir, "sys.dic")) {
 			return dir
 		}
 	}

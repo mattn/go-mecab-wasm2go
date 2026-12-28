@@ -4,6 +4,8 @@
 #
 # It downloads wasi-sdk and MeCab into build/ the first time.
 set -eu
+# The order of the objects, and so the output, depends on the locale.
+export LC_ALL=C
 
 WASI_SDK_VERSION=${WASI_SDK_VERSION:-34}
 MECAB_COMMIT=${MECAB_COMMIT:-61b90ba6e669dc2d7d533d4a80d206f3b31d52b1}
@@ -33,9 +35,12 @@ OBJ=$B/obj
 rm -rf "$OBJ"
 mkdir -p "$OBJ"
 
+# MeCab writes __FILE__ into its error messages: -ffile-prefix-map leaves
+# the name of the file only, whatever directory this is built in.
 # What configure would find. No HAVE_GETENV: mecab.go looks for mecabrc.
 # No HAVE_MMAP: WASI has none, dictionaries are read into memory.
 CXX="$W/bin/clang++ --target=wasm32-wasip1 -std=c++11 -O2 -fno-exceptions -w -I$SRC
+	-ffile-prefix-map=$SRC/=
 	-DDIC_VERSION=102 -DVERSION=\"0.996\" -DPACKAGE=\"mecab\" -DMECAB_DEFAULT_RC=\"/etc/mecabrc\"
 	-DHAVE_STDINT_H -DHAVE_FCNTL_H -DHAVE_STRING_H -DHAVE_UNISTD_H
 	-DHAVE_SYS_TYPES_H -DHAVE_SYS_STAT_H -DHAVE_DIRENT_H"
