@@ -4,7 +4,7 @@
 one static binary.
 
 libmecab is compiled to WebAssembly with wasi-sdk and then translated to Go
-by [wasm2go](https://github.com/ncruces/wasm2go). No wasm runtime is
+by [wasm2go](https://github.com/goccy/wasm2go). No wasm runtime is
 involved at run time: the engine is ordinary Go code, so `CGO_ENABLED=0`
 builds and cross-compiles work. There are no dependencies outside the
 standard library.
@@ -57,9 +57,14 @@ This package does not compile dictionaries: use `mecab-dict-index`.
 
 ## Differences from go-mecab
 
-- **The dictionary is read into memory**, not mapped: about 60 MB for each
-  `New` or `NewModel` with the IPA dictionary. Parsers made by
-  `Model.NewMeCab` share it.
+- **The dictionary is mapped from its files only on 64-bit Linux and macOS**,
+  and only from files of the operating system: with `New`, `NewModel` or an
+  `os.DirFS`. From another `fs.FS`, such as an `embed.FS`, and on other
+  systems it is read into memory, about 60 MB for each `New` or `NewModel`
+  with the IPA dictionary. Parsers made by `Model.NewMeCab` share it.
+- **Call `Destroy`.** The garbage collector does not see how large the memory
+  of a model is. It is released with the model and everything made from it. A
+  `Node` can not be used after that.
 - **Parsers of one model take turns.** They are safe to use from multiple
   goroutines, but to parse in parallel, make a model for each.
 - **`SetRequestType` replaces the request type.** go-mecab adds to it.
@@ -71,11 +76,11 @@ Linux amd64, Ryzen 7 7735HS, IPA dictionary:
 
 | | go-mecab (cgo) | go-mecab-wasm2go |
 |---|---|---|
-| Parse, `testdata/text.txt` | 95 µs | 100 µs |
-| ParseToNode, こんにちは世界 | 1.2 µs | 1.3 µs |
-| New | 0.1 ms | 14 ms |
+| Parse, `testdata/text.txt` | 190 µs | 193 µs |
+| ParseToNode, こんにちは世界 | 2.1 µs | 2.2 µs |
+| New | 0.2 ms | 0.8 ms |
 
-`New` is slower because it reads the whole dictionary.
+`New` takes longer where the dictionary is read, not mapped.
 
 ## Building the engine
 

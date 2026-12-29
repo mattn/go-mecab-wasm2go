@@ -26,12 +26,39 @@ func (e *Error) Error() string {
 
 // core is an instance of the engine with one loaded model. It has a linear
 // memory of its own, that holds the dictionary and all taggers and lattices
-// made from the model. The garbage collector frees it as a whole.
+// made from the model. The memory is not Go memory, where the engine can map
+// it: the garbage collector releases it with the core, but does not see how
+// large it is. So it is released as soon as nothing uses it.
 type core struct {
 	mu     sync.Mutex // the engine is single threaded
 	mod    *engine.Module
 	model  int32
-	broken error // set once the engine trapped or exited
+	users  int   // the Model, taggers and lattices that use it
+	broken error // set once the engine trapped or exited, or is released
+}
+
+var errReleased = &Error{err: "mecab: used after Destroy"}
+
+// retain adds a user. It fails if the last one is gone.
+func (c *core) retain() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.broken != nil {
+		return c.broken
+	}
+	c.users++
+	return nil
+}
+
+// release removes a user, and the memory with the last one.
+func (c *core) release() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.users--
+	if c.users == 0 {
+		c.broken = errReleased
+		c.mod.ReleaseMemory()
+	}
 }
 
 // do runs f with the engine locked. An engine that traps is left in an
@@ -58,26 +85,27 @@ func (c *core) must(f func(m *engine.Module)) {
 	}
 }
 
+// newCore loads a model. The caller is its first user.
 func newCore(open opener, args []string) (*core, error) {
 	h := &host{open: open, files: map[int32]fs.File{}}
-	c := &core{mod: engine.New(h)}
-	h.mem = c.mod.Xmemory()
+	c := &core{mod: engine.New(h), users: 1}
+	h.mod = c.mod
 	err := c.do(func(m *engine.Module) error {
-		m.X_initialize()
-		argv := m.Xmalloc(int32(4 * len(args)))
+		m.Initialize()
+		argv := m.Malloc(int32(4 * len(args)))
 		if argv == 0 {
 			return errNoMemory
 		}
-		defer m.Xfree(argv)
+		defer m.Free(argv)
 		for i, arg := range args {
 			p, err := newCString(m, arg)
 			if err != nil {
 				return err
 			}
-			defer m.Xfree(p)
-			binary.LittleEndian.PutUint32((*h.mem.Slice())[uint32(argv)+uint32(4*i):], uint32(p))
+			defer m.Free(p)
+			binary.LittleEndian.PutUint32(m.Memory()[uint32(argv)+uint32(4*i):], uint32(p))
 		}
-		c.model = m.Xmecab_model_new(int32(len(args)), argv)
+		c.model = m.MecabModelNew(int32(len(args)), argv)
 		if c.model == 0 {
 			return lastError(m)
 		}
@@ -88,6 +116,7 @@ func newCore(open opener, args []string) (*core, error) {
 	}
 	clear(h.files)
 	if err != nil {
+		c.release()
 		return nil, err
 	}
 	return c, nil
@@ -100,11 +129,11 @@ func newCString(m *engine.Module, s string) (int32, error) {
 	if uint64(len(s)) >= math.MaxInt32 {
 		return 0, errNoMemory
 	}
-	p := m.Xmalloc(int32(len(s) + 1))
+	p := m.Malloc(int32(len(s) + 1))
 	if p == 0 {
 		return 0, errNoMemory
 	}
-	b := (*m.Xmemory().Slice())[uint32(p):]
+	b := m.Memory()[uint32(p):]
 	copy(b, s)
 	b[len(s)] = 0
 	return p, nil
@@ -115,12 +144,12 @@ func goString(m *engine.Module, p int32) string {
 	if p == 0 {
 		return ""
 	}
-	b := (*m.Xmemory().Slice())[uint32(p):]
+	b := m.Memory()[uint32(p):]
 	return string(b[:bytes.IndexByte(b, 0)])
 }
 
 func lastError(m *engine.Module) error {
-	if s := goString(m, m.Xmecab_strerror(0)); s != "" {
+	if s := goString(m, m.MecabStrerror(0)); s != "" {
 		return &Error{err: s}
 	}
 	return &Error{err: "mecab: unknown error"}

@@ -54,10 +54,12 @@ func NewModelFS(fsys fs.FS, args map[string]string) (Model, error) {
 	return newModel(c), nil
 }
 
-// Destroy frees the model. Its memory is released when the parsers,
-// lattices and nodes made from it are gone, too.
+// Destroy frees the model. Its memory is released when the parsers and
+// lattices made from it are destroyed, too. Nodes can not be used then.
 func (m Model) Destroy() {
-	m.m.c.Store(nil)
+	if c := m.m.c.Swap(nil); c != nil {
+		c.release()
+	}
 }
 
 // NewMeCab returns a new mecab.
@@ -79,6 +81,12 @@ func (m Model) NewLattice() (Lattice, error) {
 // the dictionary of m2 from their next parse on.
 func (m Model) Swap(m2 Model) error {
 	m.m.core()
-	m.m.c.Store(m2.m.core())
+	c := m2.m.core()
+	if err := c.retain(); err != nil {
+		return err
+	}
+	if old := m.m.c.Swap(c); old != nil {
+		old.release()
+	}
 	return nil
 }

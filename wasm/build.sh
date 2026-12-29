@@ -57,9 +57,12 @@ for f in viterbi tagger utils eval iconv_utils dictionary_rewriter \
 done
 $CXX -c "$ROOT/wasm/layout.cpp" -o "$OBJ/layout.o" &
 pids="$pids $!"
+"$W/bin/clang" --target=wasm32-wasip1 -O2 -Wall -c "$ROOT/wasm/wasi.c" -o "$OBJ/wasi.o" &
+pids="$pids $!"
 for p in $pids; do wait "$p"; done
 
+WRAP=$(sed -n 's/.*__wrap___wasi_\([a-z_]*\)(.*/\1/p; s/^HOST([^,]*, \([a-z_]*\),.*/\1/p' "$ROOT/wasm/wasi.c" | sed 's/^/-Wl,--wrap=__wasi_/' | tr '\n' ' ')
 EXPORTS=$(sed 's/^/-Wl,--export=/' "$ROOT/wasm/exports.txt" | tr '\n' ' ')
 $W/bin/clang++ --target=wasm32-wasip1 -mexec-model=reactor -O2 -fno-exceptions \
-	-o "$B/mecab.wasm" "$OBJ"/*.o $EXPORTS -Wl,--strip-debug -Wl,-z,stack-size=1048576
+	-o "$B/mecab.wasm" "$OBJ"/*.o $EXPORTS $WRAP -Wl,--strip-debug -Wl,-z,stack-size=1048576
 ls -l "$B/mecab.wasm"

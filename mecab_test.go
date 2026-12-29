@@ -394,6 +394,52 @@ func TestDestroyed(t *testing.T) {
 	m.Parse(hello)
 }
 
+// TestRelease checks that the memory of a model is released with its last
+// user, not before.
+func TestRelease(t *testing.T) {
+	model, err := NewModel(map[string]string{"dicdir": ipadic(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := model.m.core()
+	tagger, err := model.NewMeCab()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lattice, err := model.NewLattice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	model.Destroy()
+	model.Destroy()
+	node, err := tagger.ParseToNode(hello)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lattice.SetSentence(hello)
+	if err := tagger.ParseLattice(lattice); err != nil {
+		t.Fatal(err)
+	}
+	tagger.Destroy()
+	tagger.Destroy()
+	if got := lattice.BOSNode().Next().Surface(); got != "こんにちは" {
+		t.Errorf("got %q", got)
+	}
+	if c.users != 1 {
+		t.Errorf("%d users", c.users)
+	}
+	lattice.Destroy()
+	if c.users != 0 {
+		t.Errorf("%d users after Destroy", c.users)
+	}
+	defer func() {
+		if r := recover(); r != errReleased {
+			t.Errorf("Surface: %v", r)
+		}
+	}()
+	node.Surface()
+}
+
 // TestCommand compares with the mecab command, if there is one.
 func TestCommand(t *testing.T) {
 	mecab, err := exec.LookPath("mecab")

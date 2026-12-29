@@ -20,7 +20,7 @@ from the following software. Each keeps its own license.
 | [libc++, libc++abi and compiler-rt](https://github.com/llvm/llvm-project), of wasi-sdk 34 | Apache-2.0 WITH LLVM-exception | [llvm.txt](licenses/llvm.txt) |
 
 The runtime code that wasm2go generates with the engine is under the license
-of [wasm2go](https://github.com/ncruces/wasm2go), MIT:
+of [wasm2go](https://github.com/goccy/wasm2go), MIT:
 [wasm2go.txt](licenses/wasm2go.txt).
 
 `wasm/mmap.patch` changes MeCab, and is under the license of MeCab.

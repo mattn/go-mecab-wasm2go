@@ -38,10 +38,11 @@ func newMeCab(c *core, md *model) (MeCab, error) {
 // attach creates the tagger in c.
 func (t *mecab) attach(c *core) error {
 	return c.do(func(m *engine.Module) error {
-		p := m.Xmecab_model_new_tagger(c.model)
+		p := m.MecabModelNewTagger(c.model)
 		if p == 0 {
 			return lastError(m)
 		}
+		c.users++
 		t.c, t.ptr = c, p
 		return nil
 	})
@@ -57,7 +58,8 @@ func (t *mecab) detach() {
 	if t.c != nil {
 		c, p := t.c, t.ptr
 		// An error means that the engine is gone, and the tagger with it.
-		_ = c.do(func(m *engine.Module) error { m.Xmecab_destroy(p); return nil })
+		_ = c.do(func(m *engine.Module) error { m.MecabDestroy(p); return nil })
+		c.release()
 	}
 	t.c, t.ptr = nil, 0
 }
@@ -71,10 +73,13 @@ func (t *mecab) current() (*core, int32, error) {
 	if t.model != nil {
 		if c := t.model.c.Load(); c != nil && c != t.c {
 			old, p := t.c, t.ptr
-			if err := t.attach(c); err != nil {
+			if err := t.attach(c); err == errReleased {
+				return t.c, t.ptr, nil // swapped again meanwhile
+			} else if err != nil {
 				return nil, 0, err
 			}
-			_ = old.do(func(m *engine.Module) error { m.Xmecab_destroy(p); return nil })
+			_ = old.do(func(m *engine.Module) error { m.MecabDestroy(p); return nil })
+			old.release()
 		}
 	}
 	return t.c, t.ptr, nil
@@ -91,9 +96,9 @@ func (t *mecab) parse(s string, f func(c *core, m *engine.Module, tagger, input 
 			if err != nil {
 				return err
 			}
-			defer m.Xfree(input)
+			defer m.Free(input)
 			if !f(c, m, tagger, input) {
-				if msg := goString(m, m.Xmecab_strerror(tagger)); msg != "" {
+				if msg := goString(m, m.MecabStrerror(tagger)); msg != "" {
 					return &Error{err: msg}
 				}
 				return &Error{err: "mecab: cannot parse"}
@@ -123,6 +128,7 @@ func New(args map[string]string) (MeCab, error) {
 	if err != nil {
 		return MeCab{}, err
 	}
+	defer c.release()
 	return newMeCab(c, nil)
 }
 
@@ -133,6 +139,7 @@ func NewFS(fsys fs.FS, args map[string]string) (MeCab, error) {
 	if err != nil {
 		return MeCab{}, err
 	}
+	defer c.release()
 	return newMeCab(c, nil)
 }
 
@@ -146,7 +153,7 @@ func (m MeCab) Destroy() {
 func (m MeCab) Parse(s string) (string, error) {
 	var result string
 	err := m.m.parse(s, func(c *core, mod *engine.Module, tagger, input int32) bool {
-		p := mod.Xmecab_sparse_tostr2(tagger, input, int32(len(s)))
+		p := mod.MecabSparseTostr2(tagger, input, int32(len(s)))
 		if p == 0 {
 			return false
 		}
@@ -176,8 +183,8 @@ func (m MeCab) ParseLattice(lattice Lattice) error {
 	if err == nil {
 		p := lattice.l.ptr
 		err = c.do(func(mod *engine.Module) error {
-			if mod.Xmecab_parse_lattice(tagger, p) == 0 {
-				if msg := goString(mod, mod.Xmecab_lattice_strerror(p)); msg != "" {
+			if mod.MecabParseLattice(tagger, p) == 0 {
+				if msg := goString(mod, mod.MecabLatticeStrerror(p)); msg != "" {
 					return &Error{err: msg}
 				}
 				return &Error{err: "mecab: cannot parse"}
@@ -195,7 +202,7 @@ func (m MeCab) ParseLattice(lattice Lattice) error {
 func (m MeCab) ParseToNode(s string) (Node, error) {
 	var node Node
 	err := m.m.parse(s, func(c *core, mod *engine.Module, tagger, input int32) bool {
-		p := mod.Xmecab_sparse_tonode2(tagger, input, int32(len(s)))
+		p := mod.MecabSparseTonode2(tagger, input, int32(len(s)))
 		node = Node{c: c, ptr: p, owner: m.m}
 		return p != 0
 	})
