@@ -93,7 +93,10 @@ func (node Node) read(f func(mem, n []byte)) {
 	}
 	node.c.mu.Lock()
 	defer node.c.mu.Unlock()
-	mem := *node.c.mod.Xmemory().Slice()
+	if node.c.users == 0 {
+		panic(errReleased)
+	}
+	mem := node.c.mod.Memory()
 	f(mem, mem[uint32(node.ptr):][:nodeSize])
 	runtime.KeepAlive(node.owner)
 }

@@ -1,2 +1,3 @@
 * text=auto eol=lf
-/internal/engine/engine.go linguist-generated
+/internal/engine/** linguist-generated
+/internal/engine/data.bin binary

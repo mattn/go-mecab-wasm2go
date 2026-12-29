@@ -73,7 +73,8 @@ func (l *lattice) check() {
 func (l *lattice) release() {
 	if l.c != nil {
 		p := l.ptr
-		_ = l.c.do(func(m *engine.Module) error { m.Xmecab_lattice_destroy(p); return nil })
+		_ = l.c.do(func(m *engine.Module) error { m.MecabLatticeDestroy(p); return nil })
+		l.c.release()
 	}
 	l.c, l.ptr = nil, 0
 }
@@ -86,9 +87,9 @@ func (l *lattice) bind(c *core) error {
 	if l.c != nil {
 		p := l.ptr
 		err := l.c.do(func(m *engine.Module) error {
-			s := m.Xmecab_lattice_get_sentence(p)
+			s := m.MecabLatticeGetSentence(p)
 			l.sentence, l.hasSentence = goString(m, s), s != 0
-			l.request = RequestType(m.Xmecab_lattice_get_request_type(p))
+			l.request = RequestType(m.MecabLatticeGetRequestType(p))
 			return nil
 		})
 		if err != nil {
@@ -98,17 +99,21 @@ func (l *lattice) bind(c *core) error {
 	var ptr int32
 	err := c.do(func(m *engine.Module) error {
 		if l.fromModel {
-			ptr = m.Xmecab_model_new_lattice(c.model)
+			ptr = m.MecabModelNewLattice(c.model)
 		} else {
-			ptr = m.Xmecab_lattice_new()
+			ptr = m.MecabLatticeNew()
 		}
 		if ptr == 0 {
 			return lastError(m)
 		}
-		m.Xmecab_lattice_set_request_type(ptr, int32(l.request))
+		m.MecabLatticeSetRequestType(ptr, int32(l.request))
 		if l.hasSentence {
-			return setSentence(m, ptr, l.sentence)
+			if err := setSentence(m, ptr, l.sentence); err != nil {
+				m.MecabLatticeDestroy(ptr)
+				return err
+			}
 		}
+		c.users++
 		return nil
 	})
 	if err != nil {
@@ -125,9 +130,9 @@ func setSentence(m *engine.Module, p int32, s string) error {
 	if err != nil {
 		return err
 	}
-	defer m.Xfree(input)
-	m.Xmecab_lattice_set_request_type(p, m.Xmecab_lattice_get_request_type(p)|int32(RequestTypeAllocateSentence))
-	m.Xmecab_lattice_set_sentence2(p, input, int32(len(s)))
+	defer m.Free(input)
+	m.MecabLatticeSetRequestType(p, m.MecabLatticeGetRequestType(p)|int32(RequestTypeAllocateSentence))
+	m.MecabLatticeSetSentence2(p, input, int32(len(s)))
 	return nil
 }
 
@@ -155,7 +160,7 @@ func (l Lattice) Clear() {
 		l.l.sentence, l.l.hasSentence = "", false
 		return
 	}
-	l.l.c.must(func(m *engine.Module) { m.Xmecab_lattice_clear(l.l.ptr) })
+	l.l.c.must(func(m *engine.Module) { m.MecabLatticeClear(l.l.ptr) })
 	runtime.KeepAlive(l.l)
 }
 
@@ -168,7 +173,7 @@ func (l Lattice) IsAvailable() bool {
 		return l.l.hasSentence
 	}
 	var available bool
-	l.l.c.must(func(m *engine.Module) { available = m.Xmecab_lattice_is_available(l.l.ptr) != 0 })
+	l.l.c.must(func(m *engine.Module) { available = m.MecabLatticeIsAvailable(l.l.ptr) != 0 })
 	runtime.KeepAlive(l.l)
 	return available
 }
@@ -182,7 +187,7 @@ func (l Lattice) node(get func(m *engine.Module, p int32) int32) Node {
 	}
 	var p int32
 	l.l.c.must(func(m *engine.Module) {
-		if m.Xmecab_lattice_is_available(l.l.ptr) != 0 {
+		if m.MecabLatticeIsAvailable(l.l.ptr) != 0 {
 			p = get(m, l.l.ptr)
 		}
 	})
@@ -191,12 +196,12 @@ func (l Lattice) node(get func(m *engine.Module, p int32) int32) Node {
 
 // BOSNode returns the Begin Of Sentence node.
 func (l Lattice) BOSNode() Node {
-	return l.node((*engine.Module).Xmecab_lattice_get_bos_node)
+	return l.node((*engine.Module).MecabLatticeGetBosNode)
 }
 
 // EOSNode returns the End Of Sentence node.
 func (l Lattice) EOSNode() Node {
-	return l.node((*engine.Module).Xmecab_lattice_get_eos_node)
+	return l.node((*engine.Module).MecabLatticeGetEosNode)
 }
 
 // Sentence returns the sentence in the lattice.
@@ -206,7 +211,7 @@ func (l Lattice) Sentence() string {
 		return l.l.sentence
 	}
 	var s string
-	l.l.c.must(func(m *engine.Module) { s = goString(m, m.Xmecab_lattice_get_sentence(l.l.ptr)) })
+	l.l.c.must(func(m *engine.Module) { s = goString(m, m.MecabLatticeGetSentence(l.l.ptr)) })
 	runtime.KeepAlive(l.l)
 	return s
 }
@@ -230,7 +235,7 @@ func (l Lattice) String() string {
 		return ""
 	}
 	var s string
-	l.l.c.must(func(m *engine.Module) { s = goString(m, m.Xmecab_lattice_tostr(l.l.ptr)) })
+	l.l.c.must(func(m *engine.Module) { s = goString(m, m.MecabLatticeTostr(l.l.ptr)) })
 	runtime.KeepAlive(l.l)
 	return s
 }
@@ -243,7 +248,7 @@ func (l Lattice) Next() bool {
 		return false
 	}
 	var next bool
-	l.l.c.must(func(m *engine.Module) { next = m.Xmecab_lattice_next(l.l.ptr) != 0 })
+	l.l.c.must(func(m *engine.Module) { next = m.MecabLatticeNext(l.l.ptr) != 0 })
 	runtime.KeepAlive(l.l)
 	return next
 }
@@ -255,7 +260,7 @@ func (l Lattice) RequestType() RequestType {
 		return l.l.request
 	}
 	var t RequestType
-	l.l.c.must(func(m *engine.Module) { t = RequestType(m.Xmecab_lattice_get_request_type(l.l.ptr)) })
+	l.l.c.must(func(m *engine.Module) { t = RequestType(m.MecabLatticeGetRequestType(l.l.ptr)) })
 	runtime.KeepAlive(l.l)
 	return t
 }
@@ -267,7 +272,7 @@ func (l Lattice) SetRequestType(t RequestType) {
 		l.l.request = t
 		return
 	}
-	l.l.c.must(func(m *engine.Module) { m.Xmecab_lattice_set_request_type(l.l.ptr, int32(t)) })
+	l.l.c.must(func(m *engine.Module) { m.MecabLatticeSetRequestType(l.l.ptr, int32(t)) })
 	runtime.KeepAlive(l.l)
 }
 
